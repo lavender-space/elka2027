@@ -1,0 +1,34 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function room(id) { return get(/databases/$(database)/documents/rooms/$(id)); }
+    function owns(id) { return signed() && room(id).data.ownerUid == request.auth.uid; }
+    match /rooms/{id} {
+      allow get: if signed();
+      allow list: if false;
+      allow create: if signed() && id.matches('^[a-f0-9]{12}$') &&
+        request.resource.data.keys().hasOnly(['question','ownerUid','open','generation','createdAt']) &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.question is string && request.resource.data.question.size() > 0 &&
+        request.resource.data.question.size() <= 180 && request.resource.data.open == true &&
+        request.resource.data.generation == 1 && request.resource.data.createdAt == request.time;
+      allow update: if owns(id) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['open','generation']) &&
+        request.resource.data.open is bool && request.resource.data.generation is int &&
+        (request.resource.data.generation == resource.data.generation ||
+        (request.resource.data.generation == resource.data.generation + 1 && request.resource.data.open == true));
+      allow delete: if false;
+      match /rounds/{roundId}/answers/{uid} {
+        allow get: if signed() && (request.auth.uid == uid || owns(id));
+        allow list: if owns(id);
+        allow create: if signed() && request.auth.uid == uid &&
+          room(id).data.open == true && roundId == string(room(id).data.generation) &&
+          request.resource.data.keys().hasOnly(['word','createdAt']) &&
+          request.resource.data.word is string && request.resource.data.word.size() > 0 &&
+          request.resource.data.word.size() <= 48 && request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if owns(id);
+      }
+    }
+  }
+}
