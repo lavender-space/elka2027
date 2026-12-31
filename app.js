@@ -3,7 +3,7 @@ const questionDefault='Какой главный приём, эмоцию или
 const svgTree='<svg viewBox="0 0 100 110" aria-hidden="true"><path fill="#d9b670" d="M50 0l3.8 10.2 10.8.4-8.5 6.7 3 10.3L50 21.3l-9.1 6.3 3-10.3-8.5-6.7 10.8-.4z"/><path fill="#75a98b" d="M50 22L72 53H62L84 77H73L97 100H3L27 77H16L38 53H28Z"/><path fill="#d9b670" d="M45 99h10v10H45z"/></svg>';
 const brand='<div class="brand"><img class="school-emblem" src="emblem.webp" alt="Эмблема школы № 42" onerror="this.hidden=true"><span>ГУО «Средняя школа № 42 г. Могилева»<br><small>Территория педагогического поиска и открытий</small></span></div>';
 const title='<h1>Ёлка педагогических открытий <em>2027</em></h1>';
-let state=null, owner=null, timer=null, busy=false, loading=false, prev='', sharedUrl='';
+let state=null, owner=null, timer=null, busy=false, loading=false, prev='', sharedUrl='', lastLayoutCount=0;
 const $=s=>document.querySelector(s), get=(k)=>{try{return localStorage.getItem(k);}catch{return null;}}, put=(k,v)=>{try{localStorage.setItem(k,v);}catch{}};
 const api=(path,body)=>window.elkaApi(path,body);
 const notify=s=>{let t=document.createElement('div');t.className='toast';t.textContent=s;document.body.append(t);setTimeout(()=>t.remove(),2800);};
@@ -18,26 +18,60 @@ function draw(canvas,words,finished=false){
   if(treeReady){c.drawImage(treePhoto,0,0,1000,1080);}else{let g=c.createLinearGradient(0,140,0,1080);g.addColorStop(0,'#1c5f38');g.addColorStop(1,'#0e3827');c.fillStyle=g;c.fill(path);star(c,500,80,54);c.fillStyle='#f3cb78';c.fill();}
   c.save();c.clip(path);c.fillStyle='#071c1750';c.fillRect(0,0,1000,1080);c.restore();
   if(!words.length)return 0;
-  let used=[], max=Math.max(...words.map(w=>Number(w.count))), placed=0;
-  const ordered=words.slice().sort((a,b)=>b.count-a.count||a.word.localeCompare(b.word,'ru'));const base=Math.max(16,Math.min(78,440/Math.sqrt(ordered.length+5)));const min=Math.max(10,Math.min(20,95/Math.sqrt(ordered.length+1)));
-  c.textAlign='center';c.textBaseline='middle';
-  for(let i=0;i<ordered.length;i++){
-    const w=ordered[i], text=w.word, weight=Number(w.count), scale=max>1?(.72+.68*Math.sqrt(weight/max)):1;
-    const seed=Array.from(text).reduce((v,ch)=>(v*31+ch.codePointAt(0))>>>0,2166136261);let found=null;
-    for(let font=Math.min(88,Math.round(base*scale));font>=min&&!found;font-=Math.max(1,Math.floor(font*.10))){
-      c.font=(weight>1?'700':'600')+' '+font+'px Arial, sans-serif';let width=c.measureText(text).width+14,height=font*1.27+7;
-      for(let j=0;j<1300&&!found;j++){
-        let idx=j+seed%71,angle=idx*2.39996323,r=8*Math.sqrt(idx),x=500+Math.cos(angle)*r*1.5,y=655+Math.sin(angle)*r*1.4;
-        if(j>450){x=35+((idx*137+seed)%930);y=230+((idx*97+seed)%740);}
-        let a=x-width/2,b=y-height/2,d=x+width/2,e=y+height/2;
-        if(used.some(v=>a<v.d&&d>v.a&&b<v.e&&e>v.b))continue;
-        if(![[a,b],[d,b],[a,e],[d,e],[(a+d)/2,b],[(a+d)/2,e]].every(([xx,yy])=>c.isPointInPath(path,xx,yy)))continue;
-        found={x,y,a,b,d,e,font};
-      }
-    }
-    if(found){used.push(found);c.font=(weight>1?'700 ':'600 ')+found.font+'px Arial, sans-serif';c.fillStyle=colors[(seed+i)%colors.length];c.lineJoin='round';c.lineWidth=Math.max(2,found.font*.065);c.strokeStyle='#07271e';c.shadowColor='#000d';c.shadowBlur=6;c.strokeText(text,found.x,found.y);c.fillText(text,found.x,found.y);c.shadowBlur=0;placed++;}
+  const ordered=words.slice().sort((a,b)=>b.count-a.count||a.word.localeCompare(b.word,'ru')), n=ordered.length, max=Math.max(...ordered.map(w=>Number(w.count)));
+  const base=Math.min(62,280/Math.sqrt(n+4));
+  const gapBase=n>=40?3:n>=20?4:6;
+  // Cross-sections of the fir, queried once so that each packing pass is quick.
+  const bounds=[];
+  for(let y=167;y<=1021;y++){
+    if(!c.isPointInPath(path,500,y)){bounds[y]=null;continue;}
+    let l=0,r=500;for(let i=0;i<11;i++){let m=(l+r)/2;if(c.isPointInPath(path,m,y))r=m;else l=m;}
+    bounds[y]=[r+3,1000-r-3];
   }
-  return placed;
+  function span(top,bottom){let a=0,d=1000;
+    for(const y of [Math.floor(top),Math.ceil(bottom),Math.round((top+bottom)/2)]){const v=bounds[y];if(!v)return null;a=Math.max(a,v[0]);d=Math.min(d,v[1]);}return [a,d];
+  }
+  const textWidth=(str)=>c.measureText(str).width;
+  function wrap(text,target){const parts=text.split(' ');if(parts.length<2||textWidth(text)<=target)return [text];
+    let choice=[text],best=Infinity;
+    for(let i=1;i<parts.length;i++){const a=parts.slice(0,i).join(' '),b=parts.slice(i).join(' '),wa=textWidth(a),wb=textWidth(b);const diff=Math.max(wa,wb)+.15*Math.abs(wa-wb);if(diff<best){best=diff;choice=[a,b];}}
+    return choice;
+  }
+  function pack(factor){
+    const pad=factor<.56?Math.max(1.5,gapBase-1.5):gapBase;
+    const items=ordered.map((w,i)=>{const weight=Number(w.count), scale=max>1?.78+.62*Math.sqrt(weight/max):1;
+      const seed=Array.from(w.word).reduce((v,ch)=>(v*31+ch.codePointAt(0))>>>0,2166136261);
+      let font=Math.max(n>=50?9:10,Math.round(base*scale*factor));c.font=(weight>1?'700':'600')+' '+font+'px Arial, sans-serif';
+      const lines=wrap(w.word,n>=40?220:n>=20?275:430),width=Math.max(...lines.map(textWidth))+2*pad,height=font*1.12*lines.length+2*pad;
+      return {word:w.word,weight,seed,i,font,lines,width,height};});
+    // Pack large rectangles first, then use the remaining gaps for smaller words.
+    items.sort((a,b)=>b.width*b.height-a.width*a.height||b.weight-a.weight||a.i-b.i);
+    const used=[];
+    for(const item of items){const {width,height,seed}=item;let best=null;
+      const targetY=n<7?650:565+(seed%331)-165,targetX=n<7?500:500+((seed>>>10)%241)-120;
+      // A dense set of candidate rows, including edges of words already placed.
+      const rows=[];for(let y=180+height/2;y<=1015-height/2;y+=5)rows.push(y);
+      for(const u of used){rows.push(u.b-height/2,u.e+height/2);}
+      for(const y of rows){const b=y-height/2,e=y+height/2,limits=span(b,e);if(!limits||limits[1]-limits[0]<width)continue;
+        let free=[limits];for(const u of used){if(b>=u.e||e<=u.b)continue;const next=[];for(const [l,r] of free){if(u.a>=r||u.d<=l){next.push([l,r]);continue;}if(u.a-l>=width)next.push([l,u.a]);if(r-u.d>=width)next.push([u.d,r]);}free=next;if(!free.length)break;}
+        for(const [l,r] of free){if(r-l<width)continue;const left=l+width/2,right=r-width/2,near=Math.max(left,Math.min(right,targetX));const candidates=n<7?[near]:[left,right,near];
+          for(const x of candidates){const a=x-width/2,d=x+width/2;
+            const gap=Math.min(x-left,right-x),score=Math.abs(y-targetY)*.38+Math.abs(x-targetX)*.27+(r-l-width)*.12+(n>=7?gap*.55:0);
+            if(!best||score<best.score)best={...item,x,y,a,b,d,e,score};}
+        }
+      }
+      if(best)used.push(best);
+    }
+    return used;
+  }
+  // Shrink the whole cloud gradually, not just the last answers. This keeps equal
+  // answers similar in size and keeps the larger, repeated answers prominent.
+  let placed=[];for(let factor=1;factor>=.27;factor*=.89){const next=pack(factor);if(next.length>placed.length)placed=next;if(next.length===n){placed=next;break;}}
+  c.textAlign='center';c.textBaseline='middle';
+  for(const w of placed){c.font=(w.weight>1?'700 ':'600 ')+w.font+'px Arial, sans-serif';c.fillStyle=colors[(w.seed+w.i)%colors.length];c.lineJoin='round';c.lineWidth=Math.max(1.25,w.font*.059);c.strokeStyle='#07271e';c.shadowColor='#000d';c.shadowBlur=Math.min(4,w.font*.18);
+    for(let i=0;i<w.lines.length;i++){const y=w.y+(i-(w.lines.length-1)/2)*w.font*1.12;c.strokeText(w.lines[i],w.x,y);c.fillText(w.lines[i],w.x,y);}c.shadowBlur=0;
+  }
+  return placed.length;
 }
 function qr(container,url){try{let m=qrMatrix(url), n=m.length+8, parts=[];for(let y=0;y<m.length;y++)for(let x=0;x<m.length;x++)if(m[y][x])parts.push('M'+(x+4)+' '+(y+4)+'h1v1h-1z');container.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+n+' '+n+'" shape-rendering="crispEdges" role="img" aria-label="QR-код для ответа"><rect width="100%" height="100%" fill="white"/><path d="'+parts.join('')+'" fill="#082522"/></svg>';}catch(e){container.textContent='QR-код недоступен. Скопируйте ссылку.';}}
 const demoWords=[['Вдохновение',4],['Сотрудничество',3],['Творчество',3],['Открытия',3],['Команда',2],['Наставничество',2],['Идеи',2],['Развитие',2],['Поддержка',1],['Диалог',1],['Опыт',1],['Поиск',1],['Радость',1],['Успех',1],['Интерес',1],['Рост',1],['Доверие',1],['Мастерство',1]].map(([word,count])=>({word,count}));
@@ -52,7 +86,7 @@ function host(){
   poll();timer=setInterval(poll,1500);
 }
 function saveImage(){if(!state){notify('Дождитесь загрузки ответов');return;}const canvas=document.createElement('canvas');canvas.width=1400;canvas.height=1500;const c=canvas.getContext('2d'),g=c.createRadialGradient(700,600,0,700,600,800);g.addColorStop(0,'#245d49');g.addColorStop(1,'#082b28');c.fillStyle=g;c.fillRect(0,0,1400,1500);c.textAlign='center';c.fillStyle='#fff4db';c.font='46px Georgia';c.fillText('Ёлка педагогических открытий — 2027',700,88);c.font='22px Arial';c.fillStyle='#d5dfcc';c.fillText('ГУО «Средняя школа № 42 г. Могилева»',700,126);c.drawImage($('#tree'),155,165,1090,1177);c.font='25px Georgia';c.fillStyle='#e7c37a';c.fillText('Пусть каждое открытие станет началом нового успеха!',700,1410);c.font='18px Arial';c.fillStyle='#e0e9d8';c.fillText('Ответов: '+state.total,700,1450);const a=document.createElement('a');a.download='Ёлка педагогических открытий — 2027.png';a.href=canvas.toDataURL('image/png');a.click();}
-async function poll(){if(loading)return;loading=true;try{const next=await api('rooms/'+roomId);const was=state?.open;state=next;owner=state.isOwner?true:null;$('#host-error').textContent='' ;$('#question-display').textContent=state.question;$('#count').textContent=state.total;const n=state.total;$('#count-label').textContent=n%100>=11&&n%100<=14?'ответов':n%10===1?'ответ':n%10>=2&&n%10<=4?'ответа':'ответов';$('#status').textContent=state.open?'Ответы поступают':'Приём ответов завершён';$('#status').classList.toggle('closed',!state.open);$('#empty').hidden=state.words.length!==0||!state.open;const sign=JSON.stringify([state.words,state.open]);if(sign!==prev){prev=sign;const count=draw($('#tree'),state.words,!state.open);$('#host-error').textContent=count<state.words.length?'На ёлке '+count+' из '+state.words.length+' уникальных ответов. Все ответы доступны в управлении.':'';if($('#dialog').open&&owner)admin();}$('#footer').textContent=state.open?'Пусть каждое открытие станет началом нового успеха!':'Пусть 2027 год будет годом новых педагогических открытий!';$('#footer').classList.toggle('celebrate',!state.open);if(was===true&&!state.open)confetti();}catch(e){$('#host-error').textContent=e.message;$('#status').textContent='Связь потеряна — повторяем';}finally{loading=false;}}
+async function poll(){if(loading)return;loading=true;try{const next=await api('rooms/'+roomId);const was=state?.open;state=next;owner=state.isOwner?true:null;$('#host-error').textContent='' ;$('#question-display').textContent=state.question;$('#count').textContent=state.total;const n=state.total;$('#count-label').textContent=n%100>=11&&n%100<=14?'ответов':n%10===1?'ответ':n%10>=2&&n%10<=4?'ответа':'ответов';$('#status').textContent=state.open?'Ответы поступают':'Приём ответов завершён';$('#status').classList.toggle('closed',!state.open);$('#empty').hidden=state.words.length!==0||!state.open;const sign=JSON.stringify([state.words,state.open]);if(sign!==prev){prev=sign;lastLayoutCount=draw($('#tree'),state.words,!state.open);if($('#dialog').open&&owner)admin();}$('#host-error').textContent=lastLayoutCount<state.words.length?'На ёлке '+lastLayoutCount+' из '+state.words.length+' уникальных ответов. Все ответы доступны в управлении.':'';$('#footer').textContent=state.open?'Пусть каждое открытие станет началом нового успеха!':'Пусть 2027 год будет годом новых педагогических открытий!';$('#footer').classList.toggle('celebrate',!state.open);if(was===true&&!state.open)confetti();}catch(e){$('#host-error').textContent=e.message;$('#status').textContent='Связь потеряна — повторяем';}finally{loading=false;}}
 function confetti(){let c=document.createElement('div');c.className='confetti';for(let i=0;i<55;i++){let el=document.createElement('i');el.style.left=Math.random()*100+'%';el.style.background=colors[i%colors.length];el.style.animationDelay=Math.random()*1.1+'s';el.style.setProperty('--drift',(Math.random()*180-90)+'px');c.append(el);}document.body.append(c);setTimeout(()=>c.remove(),4500);}
 async function control(action,extra={}){if(busy)return;busy=true;try{await api('rooms/'+roomId+'/'+action,{owner,...extra});await poll();admin();notify('Готово');}catch(e){notify(e.message);}finally{busy=false;}}
 function admin(){const target=$('#admin');if(!owner){target.innerHTML='<h2>Управление ведущего</h2><p>Откройте сеанс в исходном браузере, в котором он был создан. Только ведущий может управлять ответами.</p>';return;}
